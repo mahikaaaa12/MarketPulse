@@ -24,9 +24,11 @@ Each module has two documents:
 
 ## Repository Structure
 
+The repository contains one README and sixteen module-specific Markdown documents:
+
 ```text
 MarketPulse/
-├── README.md
+├── README (1).md
 ├── authentication_user_management_architecture.md
 ├── authentication_user_management_implementation.md
 ├── company_account_management_architecture.md
