@@ -80,3 +80,118 @@ Do not claim anonymous visitor-to-company resolution, IP-based enrichment, or co
 - **Low coupling:** activity persistence is separate from scoring implementation.
 - **Privacy:** simulated association only; no IP enrichment.
 - **Performance:** indexed company/time queries and bounded timeline pagination.
+
+## 11. Detailed UML diagrams
+
+### 11.1 Activity tracking class diagram
+
+```mermaid
+classDiagram
+ class TrackingClient {
+  +String visitorId
+  +String sessionId
+  +trackPageVisit(page)
+  +trackAction(eventType,metadata)
+  +sendEvent(event)
+ }
+ class ActivityEvent {
+  +String eventId
+  +String eventType
+  +String page
+  +String visitorId
+  +String sessionId
+  +ObjectId companyId
+  +Object metadata
+ }
+ class Activity {
+  +ObjectId id
+  +String eventId
+  +String eventType
+  +String page
+  +String visitorId
+  +String sessionId
+  +ObjectId companyId
+  +Date timestamp
+ }
+ class ActivityController {
+  +ingest(payload)
+  +list(filters,actor)
+  +companyTimeline(companyId,filters,actor)
+ }
+ class ActivityService {
+  +validateEvent(payload)
+  +persistOnce(event)
+  +getTimeline(companyId,filters,actor)
+ }
+ class ActivityRepository {
+  +findByEventId(eventId)
+  +insert(event)
+  +findByCompany(companyId,filters)
+ }
+ class IntentScoringService {
+  +processActivity(activityId)
+ }
+ TrackingClient ..> ActivityEvent : creates
+ ActivityController --> ActivityService
+ ActivityService --> ActivityRepository
+ ActivityRepository --> Activity
+ ActivityService ..> IntentScoringService : newly persisted event
+```
+
+### 11.2 Event ingestion sequence
+
+```mermaid
+sequenceDiagram
+ autonumber
+ actor Visitor
+ participant Site as Demo Website
+ participant Tracker as Tracking Utility
+ participant API as POST /api/activities
+ participant Service as Activity Service
+ participant DB as MongoDB Activities
+ participant Score as Intent Scoring Service
+ Visitor->>Site: Visit page or perform action
+ Site->>Tracker: Tracking hook receives event
+ Tracker->>Tracker: Add eventId, visitorId and sessionId
+ Tracker->>API: Submit activity payload
+ API->>Service: Validate event type and payload size
+ Service->>Service: Normalize event and set server timestamp
+ Service->>DB: Insert using unique eventId
+ alt Newly inserted event
+  DB-->>Service: Persisted activity
+  Service->>Score: Process persisted activity
+  Score-->>Service: Accepted or queued
+  Service-->>API: Accepted acknowledgement
+ else Duplicate eventId
+  DB-->>Service: Duplicate-key result
+  Service-->>API: Duplicate-safe acknowledgement
+ end
+ API-->>Tracker: Ingestion response
+```
+
+### 11.3 Event processing state
+
+```mermaid
+stateDiagram-v2
+ [*] --> Received
+ Received --> Validated: Valid schema
+ Received --> Rejected: Invalid event or payload
+ Validated --> Persisted: Insert succeeds
+ Validated --> Duplicate: eventId exists
+ Persisted --> ScoringPending: Eligible company-linked event
+ Persisted --> StoredOnly: No company association or not scoreable
+ ScoringPending --> ScoringAccepted: Handoff accepted
+ ScoringPending --> RetryableFailure: Handoff fails
+ RetryableFailure --> ScoringPending: Retry
+ ScoringAccepted --> [*]
+ StoredOnly --> [*]
+ Duplicate --> [*]
+ Rejected --> [*]
+```
+
+### 11.4 UML constraints
+
+- The server timestamp is authoritative; client timestamps are untrusted.
+- eventId has a unique index and is the ingestion idempotency key.
+- Events without companyId are retained but do not contribute to company scoring.
+- Metadata is allow-listed and size-limited; visitor/company association is simulated for this project and is not IP-based identification.
