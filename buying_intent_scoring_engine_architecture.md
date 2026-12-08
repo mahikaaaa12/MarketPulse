@@ -84,3 +84,134 @@ Prefer deterministic recomputation for this educational project because it is ea
 - **Reliability:** idempotent processing and repair by recalculation.
 - **Performance:** indexed company activity queries and stored score for sorting.
 - **Explainability:** expose the event/point breakdown on company details.
+
+## 11. Detailed UML diagrams
+
+### 11.1 Scoring domain class diagram
+
+```mermaid
+classDiagram
+ class Activity {
+  +ObjectId id
+  +String eventId
+  +String eventType
+  +ObjectId companyId
+  +Date timestamp
+ }
+ class ScoringRule {
+  +String eventType
+  +Number points
+  +Boolean eligible
+ }
+ class ScoringRecord {
+  +ObjectId id
+  +ObjectId activityId
+  +ObjectId companyId
+  +Number pointsApplied
+  +Date processedAt
+ }
+ class Company {
+  +ObjectId id
+  +Number intentScore
+ }
+ class IntentScore {
+  +Number value
+  +IntentClassification classification
+  +Date calculatedAt
+ }
+ class IntentScoringService {
+  +processActivity(activityId)
+  +resolvePoints(eventType)
+  +recalculateCompany(companyId)
+  +classify(score)
+ }
+ class ScoringRepository {
+  +findActivity(activityId)
+  +findScoringRecord(activityId)
+  +createScoringRecord(record)
+  +sumEligiblePoints(companyId)
+  +updateCompanyScore(companyId,score)
+ }
+ class IntentClassification {
+  <<enumeration>>
+  Low
+  Medium
+  High
+ }
+ Activity "1" --> "0..1" ScoringRecord : processed as
+ IntentScoringService --> ScoringRepository
+ ScoringRepository --> Company : updates score
+ IntentScoringService ..> ScoringRule : resolves points
+ IntentScoringService ..> IntentScore : calculates
+ IntentScore --> IntentClassification
+```
+
+### 11.2 Activity scoring sequence
+
+```mermaid
+sequenceDiagram
+ autonumber
+ participant Activity as Activity Service
+ participant Scoring as Intent Scoring Service
+ participant ActivityDB as MongoDB Activities
+ participant Ledger as Scoring Ledger
+ participant CompanyDB as MongoDB Companies
+ Activity->>Scoring: process newly persisted activityId
+ Scoring->>ActivityDB: Load activity
+ ActivityDB-->>Scoring: Event type and companyId
+ alt No company association
+  Scoring-->>Activity: Store event without score contribution
+ else Company-linked event
+  Scoring->>Ledger: Check unique activityId
+  alt Already processed
+   Ledger-->>Scoring: Existing record
+   Scoring-->>Activity: Duplicate-safe result
+  else Not processed
+   Ledger-->>Scoring: No record
+   Scoring->>Scoring: Resolve event points
+   Scoring->>Ledger: Create unique scoring record
+   Ledger-->>Scoring: Record created
+   Scoring->>ActivityDB: Read eligible unique contributions
+   ActivityDB-->>Scoring: Point contributions
+   Scoring->>Scoring: Sum points and cap at 100
+   Scoring->>CompanyDB: Update company.intentScore
+   CompanyDB-->>Scoring: Updated score
+   Scoring-->>Activity: Processing completed
+  end
+ end
+```
+
+### 11.3 Scoring processing state
+
+```mermaid
+stateDiagram-v2
+ [*] --> Pending
+ Pending --> Evaluating: Activity accepted
+ Evaluating --> Skipped: No company or ineligible event
+ Evaluating --> Processed: Unique contribution recorded
+ Evaluating --> Failed: Storage or calculation error
+ Failed --> Pending: Retry or repair
+ Processed --> [*]
+ Skipped --> [*]
+```
+
+### 11.4 Score classification
+
+```mermaid
+flowchart TD
+ A[Sum eligible unique activity points] --> B[Cap score at 100]
+ B --> C{Score range}
+ C -->|0 to 39| D[Low Intent]
+ C -->|40 to 69| E[Medium Intent]
+ C -->|70 to 100| F[High Intent]
+ D --> G[Persist company intentScore]
+ E --> G
+ F --> G
+```
+
+### 11.5 UML constraints
+
+- A unique scoring record keyed by activityId prevents duplicate contributions under retries and concurrent processing.
+- Company.intentScore is a denormalized summary; source activities and scoring records support repair.
+- Recalculation must use the same event-to-points rules and uniqueness semantics.
+- A High Intent notification should fire on entry into the High band, not on every recalculation while already High.
