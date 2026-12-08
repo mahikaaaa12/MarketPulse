@@ -87,3 +87,115 @@ The brief expects metrics to update when underlying records change. For the educ
 - **Performance:** server-side aggregation and appropriate indexes.
 - **Security:** role-aware filtering before aggregation.
 - **Usability:** chart-ready responses and graceful empty/error states.
+
+## 11. Detailed UML diagrams
+
+### 11.1 Analytics domain and service class diagram
+
+```mermaid
+classDiagram
+ class DashboardController {
+  +getDashboard(query,actor)
+  +getLeadsByStatus(query,actor)
+  +getCompaniesByIndustry(query,actor)
+  +getMonthlyLeads(query,actor)
+  +getCampaignPerformance(query,actor)
+  +getHighIntentCompanies(query,actor)
+  +getSalesPerformance(query,actor)
+ }
+ class AnalyticsService {
+  +buildDashboard(filters,actor)
+  +aggregateLeadsByStatus(scope,filters)
+  +aggregateCompaniesByIndustry(scope,filters)
+  +aggregateMonthlyLeads(scope,filters)
+  +aggregateCampaignPerformance(scope,filters)
+  +getHighIntentCompanies(scope,filters)
+  +aggregateSalesPerformance(scope,filters)
+ }
+ class AccessScope {
+  +ObjectId userId
+  +UserRole role
+  +ObjectId[] teamUserIds
+  +ObjectId[] assignedRecordIds
+ }
+ class DashboardDTO {
+  +MetricSummary totals
+  +ChartSeries leadsByStatus
+  +ChartSeries companiesByIndustry
+  +ChartSeries monthlyLeads
+  +ChartSeries campaignPerformance
+  +Object[] highIntentCompanies
+  +ChartSeries salesPerformance
+  +Date generatedAt
+ }
+ class MongoAggregationRepository {
+  +runPipeline(collection,pipeline)
+ }
+ class Company
+ class Contact
+ class Lead
+ class Campaign
+ class CampaignAccount
+ DashboardController --> AnalyticsService
+ AnalyticsService --> AccessScope
+ AnalyticsService --> MongoAggregationRepository
+ MongoAggregationRepository ..> Company : read
+ MongoAggregationRepository ..> Contact : read
+ MongoAggregationRepository ..> Lead : read
+ MongoAggregationRepository ..> Campaign : read
+ MongoAggregationRepository ..> CampaignAccount : read
+ AnalyticsService --> DashboardDTO : constructs
+```
+
+### 11.2 Dashboard request sequence
+
+```mermaid
+sequenceDiagram
+ autonumber
+ actor User
+ participant UI as React Dashboard
+ participant API as GET /api/analytics/dashboard
+ participant Auth as Authentication Middleware
+ participant Controller as Analytics Controller
+ participant Service as Analytics Service
+ participant DB as MongoDB Aggregations
+ User->>UI: Open dashboard or change date filter
+ UI->>API: Request metrics
+ API->>Auth: Verify identity and role
+ Auth-->>API: Trusted user context
+ API->>Controller: getDashboard(filters,actor)
+ Controller->>Service: buildDashboard(filters,actor)
+ Service->>Service: Derive role-scoped access filters
+ Service->>DB: Run scoped aggregation pipelines
+ DB-->>Service: Metric and chart result sets
+ Service->>Service: Normalize labels and numeric values
+ Service-->>Controller: Dashboard response DTO
+ Controller-->>API: JSON response
+ API-->>UI: Dashboard metrics
+ UI-->>User: Render cards and charts
+```
+
+### 11.3 Role-scoped aggregation flow
+
+```mermaid
+flowchart TD
+ A[Authenticated request] --> B{User role}
+ B -->|Admin| C[Application-wide scope]
+ B -->|Sales Manager| D[Team scope]
+ B -->|Sales Representative| E[Assigned record scope]
+ B -->|Marketing Manager| F[Campaign-focused scope]
+ C --> G[MongoDB aggregation pipelines]
+ D --> G
+ E --> G
+ F --> G
+ G --> H[Dashboard response DTO]
+ H --> I[React dashboard]
+```
+
+### 11.4 Read-model constraints
+
+- Analytics is a read/aggregation layer and does not own operational business records.
+- Authorization filters are applied inside aggregation pipelines before counts and groupings.
+- Dashboard metrics and chart series use consistent date boundaries and role scope.
+- Empty result sets and zero denominators return defined safe values.
+- If caching is introduced, cache keys and invalidation must account for user scope and source mutations.
