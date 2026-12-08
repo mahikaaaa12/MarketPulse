@@ -100,3 +100,149 @@ Apply record-level checks in services, not only route-level role checks.
 - **Security:** assignment and visibility checks on the server.
 - **Traceability:** retain notes and optionally status history.
 - **Extensibility:** task and notification modules consume lead events without tightly coupling their controllers to lead internals.
+
+## 10. Detailed UML diagrams
+
+### 10.1 Contact and lead class diagram
+
+```mermaid
+classDiagram
+ class Company {
+  +ObjectId id
+  +String name
+ }
+ class Contact {
+  +ObjectId id
+  +ObjectId companyId
+  +String firstName
+  +String lastName
+  +String email
+  +String phone
+  +String designation
+ }
+ class Lead {
+  +ObjectId id
+  +String title
+  +ObjectId companyId
+  +ObjectId contactId
+  +ObjectId assignedTo
+  +LeadStatus status
+  +String notes
+  +Date followUpDate
+  +Number estimatedValue
+ }
+ class User {
+  +ObjectId id
+  +String name
+  +UserRole role
+ }
+ class LeadNote {
+  +ObjectId id
+  +ObjectId leadId
+  +ObjectId authorId
+  +String body
+  +Date createdAt
+ }
+ class LeadService {
+  +createLead(payload,actor)
+  +assignLead(leadId,userId,actor)
+  +changeStatus(leadId,status,actor)
+  +addNote(leadId,note,actor)
+  +scheduleFollowUp(leadId,dueDate,actor)
+ }
+ class TaskService {
+  +createFollowUpTask(lead,assignee,dueDate)
+ }
+ class NotificationService {
+  +notifyLeadAssigned(lead,recipient)
+  +notifyLeadStatusChanged(lead,recipient)
+ }
+ Company "1" <-- "0..*" Contact
+ Company "1" <-- "0..*" Lead
+ Contact "0..1" <-- "0..*" Lead
+ User "1" <-- "0..*" Lead : assignedTo
+ Lead "1" *-- "0..*" LeadNote
+ LeadService --> TaskService : follow-up
+ LeadService --> NotificationService : domain event
+```
+
+### 10.2 Lead creation and assignment sequence
+
+```mermaid
+sequenceDiagram
+ autonumber
+ actor SalesUser
+ participant UI as React Leads UI
+ participant API as Express Lead API
+ participant Auth as Auth and Record Checks
+ participant Service as Lead Service
+ participant CompanyDB as MongoDB Companies
+ participant ContactDB as MongoDB Contacts
+ participant LeadDB as MongoDB Leads
+ participant Notify as Notification Service
+ SalesUser->>UI: Submit lead details and assignee
+ UI->>API: POST /api/leads
+ API->>Auth: Verify identity, role and record scope
+ Auth-->>API: Trusted actor
+ API->>Service: createLead(payload, actor)
+ Service->>CompanyDB: Validate company
+ CompanyDB-->>Service: Company result
+ opt Contact supplied
+  Service->>ContactDB: Validate contact belongs to company
+  ContactDB-->>Service: Contact result
+ end
+ Service->>LeadDB: Persist lead with initial status
+ LeadDB-->>Service: Created lead
+ Service->>Notify: Send assignment event when applicable
+ Notify-->>Service: Notification accepted
+ Service-->>API: Lead DTO
+ API-->>UI: Created response
+```
+
+### 10.3 Lead status lifecycle
+
+```mermaid
+stateDiagram-v2
+ [*] --> New
+ New --> Contacted
+ Contacted --> Qualified
+ Qualified --> Proposal
+ Proposal --> Negotiation
+ Negotiation --> Converted
+ Negotiation --> Lost
+ New --> Lost
+ Contacted --> Lost
+ Qualified --> Lost
+ Proposal --> Lost
+ Converted --> [*]
+ Lost --> [*]
+```
+
+### 10.4 Follow-up task sequence
+
+```mermaid
+sequenceDiagram
+ autonumber
+ actor Rep as Sales Representative
+ participant UI as Lead Detail UI
+ participant LeadAPI as Lead API
+ participant LeadSvc as Lead Service
+ participant TaskSvc as Task Service
+ participant DB as MongoDB Tasks
+ Rep->>UI: Schedule follow-up
+ UI->>LeadAPI: POST /api/leads/:id/follow-ups
+ LeadAPI->>LeadSvc: Validate lead access and due date
+ LeadSvc->>TaskSvc: Create task linked to lead
+ TaskSvc->>DB: Insert Pending task
+ DB-->>TaskSvc: Persisted task
+ TaskSvc-->>LeadSvc: Task reference
+ LeadSvc-->>LeadAPI: Follow-up confirmation
+ LeadAPI-->>UI: Task reference
+```
+
+### 10.5 UML constraints
+
+- A lead contact, when present, must belong to the same company as the lead.
+- Lead assignment and status changes require server-side record authorization.
+- Follow-up work is a Task record; the lead follow-up date is not the task status source of truth.
+- Emit domain events only after successful database mutations.
