@@ -105,3 +105,122 @@ Related modules:
 - **Maintainability:** auth logic is isolated in middleware and services.
 - **Reliability:** centralized errors and account-status checks.
 - **Usability:** clear login failures, loading states, and role-aware navigation.
+
+## 11. Detailed UML diagrams
+
+### 11.1 Domain class diagram
+
+```mermaid
+classDiagram
+ class User {
+  +ObjectId id
+  +String name
+  +String email
+  +String passwordHash
+  +UserRole role
+  +String phone
+  +Boolean isActive
+  +Date createdAt
+  +Date updatedAt
+ }
+ class AuthController {
+  +register(payload)
+  +login(credentials)
+  +logout(context)
+  +getCurrentUser(userId)
+  +updatePassword(userId,payload)
+ }
+ class AuthService {
+  +registerUser(payload)
+  +verifyCredentials(email,password)
+  +issueToken(user)
+  +changePassword(userId,payload)
+ }
+ class UserRepository {
+  +findByEmail(email)
+  +findById(id)
+  +create(data)
+  +update(id,changes)
+ }
+ class AuthMiddleware {
+  +authenticate(request)
+  +verifyToken(token)
+ }
+ class RoleAuthorization {
+  +authorize(allowedRoles)
+ }
+ class AuthSession {
+  +String tokenId
+  +ObjectId userId
+  +Date expiresAt
+  +Date revokedAt
+ }
+ class UserRole {
+  <<enumeration>>
+  Admin
+  SalesManager
+  SalesRepresentative
+  MarketingManager
+ }
+ AuthController --> AuthService
+ AuthService --> UserRepository
+ UserRepository --> User
+ AuthMiddleware ..> AuthService
+ RoleAuthorization ..> AuthMiddleware
+ AuthSession "0..*" --> "1" User
+ User --> UserRole
+```
+
+### 11.2 Login and protected-request sequence
+
+```mermaid
+sequenceDiagram
+ autonumber
+ actor User
+ participant UI as React Client
+ participant API as Express Auth Routes
+ participant Service as Auth Service
+ participant DB as MongoDB Users
+ participant MW as Auth and Role Middleware
+ User->>UI: Submit email and password
+ UI->>API: POST /api/auth/login
+ API->>Service: Validate and authenticate credentials
+ Service->>DB: Find normalized email
+ DB-->>Service: User record
+ Service->>Service: Compare bcrypt hash and check account status
+ alt Valid active account
+  Service->>Service: Sign JWT with configured expiry
+  Service-->>API: Token/session and safe user DTO
+  API-->>UI: Authentication response
+ else Invalid or inactive account
+  Service-->>API: Generic authentication failure
+  API-->>UI: Login error
+ end
+ UI->>API: Request protected resource
+ API->>MW: Verify token and role policy
+ MW-->>API: Trusted user identity and role
+ API-->>UI: Authorized response or access error
+```
+
+### 11.3 Account lifecycle
+
+```mermaid
+stateDiagram-v2
+ [*] --> Active: Account created
+ Active --> Active: Login or profile update
+ Active --> Inactive: Account deactivated
+ Inactive --> Active: Account reactivated
+ Active --> [*]: Deletion or archival policy
+ Inactive --> [*]: Deletion or archival policy
+ note right of Inactive
+  Inactive users are denied access even
+  when a previously issued JWT is unexpired.
+ end note
+```
+
+### 11.4 UML constraints
+
+- The API is authoritative for identity and role; client-side route guards are only a usability layer.
+- Password hashes are never returned in user responses.
+- Downstream modules must still apply record-level authorization after role checks.
+- Token transport and server-side revocation follow the open decisions in Section 9.
