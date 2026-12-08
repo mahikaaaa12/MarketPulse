@@ -81,3 +81,154 @@ Marketing Manager owns campaign creation, audience definition, and performance m
 - **Data integrity:** unique campaign-company associations.
 - **Transparency:** clear attribution and metric definitions.
 - **Security:** Marketing Manager/Admin authorization.
+
+## 11. Detailed UML diagrams
+
+### 11.1 Campaign domain class diagram
+
+```mermaid
+classDiagram
+ class Campaign {
+  +ObjectId id
+  +String name
+  +String description
+  +String targetIndustry
+  +String targetLocation
+  +Number minimumIntentScore
+  +String[] targetCompanySizes
+  +Date startDate
+  +Date endDate
+  +CampaignStatus status
+  +ObjectId createdBy
+ }
+ class CampaignAccount {
+  +ObjectId id
+  +ObjectId campaignId
+  +ObjectId companyId
+  +Date associatedAt
+ }
+ class Company {
+  +ObjectId id
+  +String industry
+  +String location
+  +CompanySize companySize
+  +Number intentScore
+ }
+ class Contact {
+  +ObjectId id
+  +ObjectId companyId
+ }
+ class Lead {
+  +ObjectId id
+  +ObjectId companyId
+  +ObjectId campaignId
+  +LeadStatus status
+ }
+ class User {
+  +ObjectId id
+  +UserRole role
+ }
+ class CampaignService {
+  +createCampaign(payload,actor)
+  +selectAudience(criteria,actor)
+  +addCompanies(campaignId,companyIds,actor)
+  +getCampaignAnalytics(campaignId,actor)
+  +changeStatus(campaignId,status,actor)
+ }
+ class CampaignRepository {
+  +insertCampaign(data)
+  +findMatchingCompanies(criteria)
+  +insertCampaignAccounts(records)
+  +getCampaignMetrics(campaignId)
+ }
+ Campaign "1" *-- "0..*" CampaignAccount
+ Company "1" <-- "0..*" CampaignAccount
+ Company "1" <-- "0..*" Contact
+ Company "1" <-- "0..*" Lead
+ User "1" <-- "0..*" Campaign : createdBy
+ CampaignService --> CampaignRepository
+```
+
+### 11.2 Audience selection sequence
+
+```mermaid
+sequenceDiagram
+ autonumber
+ actor Manager as Marketing Manager
+ participant UI as React Campaign UI
+ participant API as Campaign API
+ participant Auth as Auth and Role Middleware
+ participant Service as Campaign Service
+ participant CompanyDB as MongoDB Companies
+ participant CampaignDB as MongoDB Campaigns
+ participant JoinDB as MongoDB CampaignAccounts
+ Manager->>UI: Enter audience criteria
+ UI->>API: Submit criteria
+ API->>Auth: Authenticate and authorize
+ Auth-->>API: Authorized actor context
+ API->>Service: selectAudience(criteria,actor)
+ Service->>CompanyDB: Filter industry, location, size and intent score
+ CompanyDB-->>Service: Matching companies
+ Service-->>API: Candidate list
+ API-->>UI: Display candidates for review
+ Manager->>UI: Confirm selected companies
+ UI->>API: POST /api/campaigns/:id/companies
+ API->>Service: addCompanies(campaignId,selectedIds,actor)
+ Service->>CampaignDB: Validate campaign
+ CampaignDB-->>Service: Campaign record
+ Service->>CompanyDB: Validate selected company IDs
+ CompanyDB-->>Service: Valid companies
+ Service->>JoinDB: Insert unique campaign-company pairs
+ JoinDB-->>Service: Persisted associations
+ Service-->>API: Confirmation
+ API-->>UI: Updated audience
+```
+
+### 11.3 Campaign lifecycle
+
+```mermaid
+stateDiagram-v2
+ [*] --> Draft: Campaign created
+ Draft --> Active: Authorized activation
+ Active --> Completed: Authorized completion
+ Draft --> [*]: Archive or delete policy
+ Completed --> [*]: Archive or delete policy
+ note right of Active
+  Audience associations and reporting follow
+  the configured dates and campaign rules.
+ end note
+```
+
+### 11.4 Campaign reporting sequence
+
+```mermaid
+sequenceDiagram
+ autonumber
+ actor Manager as Marketing Manager
+ participant UI as Campaign Detail UI
+ participant API as Campaign Analytics API
+ participant Service as Campaign Service
+ participant JoinDB as CampaignAccounts
+ participant ContactDB as Contacts
+ participant LeadDB as Leads
+ Manager->>UI: Open campaign performance
+ UI->>API: Request campaign analytics
+ API->>Service: getCampaignAnalytics(campaignId,actor)
+ Service->>JoinDB: Count targeted companies
+ JoinDB-->>Service: Target count
+ Service->>ContactDB: Count contacts using defined rule
+ ContactDB-->>Service: Contact count
+ Service->>LeadDB: Aggregate enquiries and converted leads
+ LeadDB-->>Service: Lead metrics
+ Service->>Service: Apply attribution and conversion denominator
+ Service-->>API: Campaign metrics DTO
+ API-->>UI: Chart-ready response
+ UI-->>Manager: Display campaign metrics
+```
+
+### 11.5 UML constraints
+
+- Enforce a unique compound key on campaignId and companyId.
+- Audience selection reads Company.intentScore and never recalculates it.
+- Report directly attributed enquiries separately from company-associated counts when campaign attribution is unavailable.
+- Campaign status transitions and retention rules remain explicit implementation decisions.
